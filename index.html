@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>CJEP Attendance</title>
+<meta name="theme-color" content="#14213d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CJEP Attendance">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="lib/html5-qrcode.min.js"></script>
+<script src="lib/jsQR.js"></script>
+<style>
+  :root { --navy:#14213d; --blue:#4b98f2; --ink:#1b1f29; --muted:#5b6475; --bg:#f4f6fa;
+          --ok:#1e7a3c; --late:#a35a00; --bad:#b3261e; --dup:#44506a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--navy); color:#fff; padding:14px 16px; padding-top:calc(14px + env(safe-area-inset-top)); }
+  header h1 { margin:0; font-size:18px; }
+  header .sub { display:flex; justify-content:space-between; align-items:center; margin-top:4px; font-size:13px; opacity:.9; }
+  .pill { font-size:12px; font-weight:700; padding:3px 9px; border-radius:99px; background:#2a3a5e; }
+  .pill.on { background:#1e7a3c; } .pill.off { background:#8a4b00; }
+  main { padding:14px; max-width:520px; margin:0 auto; padding-bottom:40px; }
+  label { font-size:13px; font-weight:600; color:var(--muted); display:block; margin:12px 0 6px; }
+  select, input { width:100%; font-size:16px; padding:10px 12px; border:1px solid #c9cfdb; border-radius:8px; background:#fff; color:var(--ink); }
+  .row { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .row input { flex:1; }
+  button { font-size:16px; font-weight:600; padding:11px 14px; border-radius:8px; border:0; background:var(--navy); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--navy); border:1px solid var(--navy); }
+  button:disabled { opacity:.5; }
+  .big { width:100%; padding:16px; font-size:18px; }
+  #syncbar { display:flex; justify-content:space-between; align-items:center; background:#fff; border:1px solid #dde2ea; border-radius:10px; padding:10px 12px; font-size:14px; }
+  #syncbar button { font-size:14px; padding:8px 12px; }
+  #reader { margin-top:12px; border-radius:10px; overflow:hidden; background:#000; }
+  #reader:empty { display:none; }
+  #result { margin-top:12px; border-radius:10px; padding:16px; color:#fff; background:var(--dup); min-height:84px; }
+  #result .b { font-size:20px; font-weight:700; }
+  #result .s { font-size:14px; margin-top:4px; opacity:.95; }
+  #result.ok { background:var(--ok); } #result.late { background:var(--late); }
+  #result.bad { background:var(--bad); } #result.dup { background:var(--dup); }
+  h2 { font-size:14px; color:var(--muted); margin:18px 0 6px; }
+  ul { list-style:none; padding:0; margin:0; background:#fff; border-radius:10px; }
+  li { padding:9px 12px; border-bottom:1px solid #e6e9f0; font-size:14px; display:flex; justify-content:space-between; gap:8px; }
+  li:last-child { border-bottom:0; }
+  .tag { font-weight:700; white-space:nowrap; } .tag.Present { color:var(--ok); } .tag.Late { color:var(--late); }
+  details { margin-top:22px; background:#fff; border-radius:10px; padding:12px; border:1px solid #dde2ea; }
+  summary { font-weight:700; cursor:pointer; }
+  .note { font-size:13px; color:var(--muted); margin-top:8px; line-height:1.4; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CJEP Attendance</h1>
+  <div class="sub"><span id="today"></span><span id="net" class="pill">…</span></div>
+</header>
+<main>
+  <div id="syncbar">
+    <span id="queueText">No scans waiting</span>
+    <button id="syncBtn" class="secondary">Sync now</button>
+  </div>
+
+  <label for="cls">Class</label>
+  <select id="cls"></select>
+
+  <div class="row">
+    <button id="startBtn" class="big">Start camera</button>
+    <button id="stopBtn" class="big secondary" style="display:none">Stop camera</button>
+  </div>
+  <div id="reader"></div>
+
+  <div id="result" class="dup"><div class="b">Ready</div><div class="s">Pick the class, then start the camera.</div></div>
+
+  <div class="row">
+    <button id="photoBtn" class="secondary" style="flex:1; font-size:14px">Camera not working? Take a photo instead</button>
+  </div>
+  <input type="file" id="photo" accept="image/*" capture="environment" style="display:none">
+
+  <h2>No QR? Type the Student ID</h2>
+  <div class="row">
+    <input id="manual" placeholder="e.g. CJEP-017" autocomplete="off" autocapitalize="characters">
+    <button id="manualBtn">Record</button>
+  </div>
+
+  <h2>Scanned today</h2>
+  <ul id="list"></ul>
+  <div class="note" id="count"></div>
+
+  <details id="setup">
+    <summary>Setup</summary>
+    <label for="url">Google Sheet link (Web app URL ending in /exec)</label>
+    <input id="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+    <label for="key">Sync key</label>
+    <input id="key" placeholder="From Attendance > Offline app: show sync key" autocomplete="off">
+    <label for="device">This phone's name (shows in "Recorded By")</label>
+    <input id="device" placeholder="e.g. Sir's phone" autocomplete="off">
+    <div class="row"><button id="saveBtn" style="flex:1">Save and download student list</button></div>
+    <div class="note" id="rosterInfo"></div>
+    <div class="note">Download the list again whenever you add students or change classes. Do this while online.</div>
+  </details>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const QR_PREFIX = 'SRCB-CJEP:';
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('cjep_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('cjep_' + k, JSON.stringify(v)); } catch (e) { show('bad', 'Phone storage is full', 'Sync now to free space.'); } }
+};
+
+let cfg = store.get('cfg', { url: '', key: '', device: '' });
+let roster = store.get('roster', null);
+let queue = store.get('queue', []);
+let seen = store.get('seen', {});
+let recent = store.get('recent', { date: '', items: [] });
+let qr = null, busy = false, lastText = '', lastAt = 0, syncing = false;
+
+/* ---------- helpers ---------- */
+function pad(n) { return String(n).padStart(2, '0'); }
+function localDate(ts) { const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function timeText(ts) { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+function norm(s) { return String(s || '').toUpperCase().replace(/\s+/g, ''); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+function dayMatches(text, dow) {
+  const t = String(text || '').toLowerCase();
+  if (!t.trim() || t.indexOf('daily') >= 0) return true;
+  const map = { th: 4, tu: 2, sa: 6, su: 0, m: 1, t: 2, w: 3, f: 5 };
+  const found = t.match(/th(u(rs?)?)?|tu(es?)?|sa(t)?|su(n)?|m(on)?|t|w(ed)?|f(ri)?/g) || [];
+  return found.some(tok => {
+    const k = tok.indexOf('th') === 0 ? 'th' : tok.indexOf('tu') === 0 ? 'tu' : tok.indexOf('sa') === 0 ? 'sa' : tok.indexOf('su') === 0 ? 'su' : tok.charAt(0);
+    return map[k] === dow;
+  });
+}
+
+function show(kind, big, small) {
+  const el = $('result'); el.className = kind;
+  el.innerHTML = '<div class="b">' + esc(big) + '</div><div class="s">' + esc(small || '') + '</div>';
+}
+
+let audio;
+function beep(freq) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+    g.gain.value = 0.15; o.start(); o.stop(audio.currentTime + 0.18);
+  } catch (e) {}
+  try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+}
+
+/* ---------- screen ---------- */
+function renderClasses() {
+  const sel = $('cls');
+  if (!roster || !roster.classes.length) {
+    sel.innerHTML = '<option value="">No classes yet. Open Setup below.</option>';
+    $('setup').open = true;
+    return;
+  }
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">— Pick a class —</option>' + roster.classes.map(c =>
+    '<option value="' + esc(c.code) + '">' + esc(c.code + ' · ' + c.subject + ' · ' + c.section) + '</option>').join('');
+  if (keep && roster.classes.some(c => c.code === keep)) { sel.value = keep; return; }
+  const now = new Date(), mins = now.getHours() * 60 + now.getMinutes(), dow = now.getDay();
+  const cur = roster.classes.find(c => dayMatches(c.days, dow) && c.start != null &&
+    mins >= c.start - 30 && mins <= (c.end != null ? c.end : c.start + 90));
+  if (cur) sel.value = cur.code;
+}
+
+function renderQueue() {
+  const n = queue.length;
+  $('queueText').textContent = n ? n + ' scan' + (n > 1 ? 's' : '') + ' waiting to sync' : 'All scans synced';
+  $('syncBtn').disabled = !n || syncing;
+}
+
+function renderNet() {
+  const on = navigator.onLine;
+  $('net').textContent = on ? 'Online' : 'Offline';
+  $('net').className = 'pill ' + (on ? 'on' : 'off');
+}
+
+function renderRecent() {
+  const today = localDate(Date.now());
+  if (recent.date !== today) { recent = { date: today, items: [] }; store.set('recent', recent); }
+  $('list').innerHTML = recent.items.map(r => {
+    const st = r.status.indexOf('Late') === 0 ? 'Late' : 'Present';
+    return '<li><span>' + esc(r.name) + '<br><small style="color:#5b6475">' + esc(r.cls) + '</small></span><span class="tag ' + st + '">' + esc(r.status) + ' ' + esc(r.time) + '</span></li>';
+  }).join('');
+  $('count').textContent = recent.items.length + ' scanned today on this phone';
+}
+
+function renderRosterInfo() {
+  $('rosterInfo').textContent = roster
+    ? 'Student list: ' + roster.students.length + ' students, ' + roster.classes.length + ' classes. Downloaded ' + new Date(roster.updated).toLocaleString() + '.'
+    : 'No student list on this phone yet.';
+}
+
+/* ---------- recording (works offline) ---------- */
+function record(code, manual) {
+  const classCode = $('cls').value;
+  if (!classCode) { show('bad', 'Pick a class first', ''); beep(220); return; }
+  if (!roster) { show('bad', 'No student list yet', 'Open Setup and download the list while online.'); beep(220); return; }
+  const cls = roster.classes.find(c => c.code === classCode);
+  const raw = String(code || '').trim();
+  const s = manual
+    ? roster.students.find(x => x.id.toUpperCase() === raw.toUpperCase())
+    : roster.students.find(x => x.token && x.token.toUpperCase() === raw.replace(QR_PREFIX, '').trim().toUpperCase());
+  if (!s) {
+    show('bad', manual ? 'No student with that ID' : 'QR code not recognized', 'If this is a new student, download the student list again in Setup.');
+    beep(220); return;
+  }
+  const ts = Date.now(), date = localDate(ts), name = s.last + ', ' + s.first;
+  const k = date + '|' + cls.code + '|' + s.id;
+  if (seen[k]) { show('dup', name, 'Already recorded today.'); beep(330); return; }
+
+  let status = 'Present';
+  if (cls.start != null) {
+    const d = new Date(ts), mins = d.getHours() * 60 + d.getMinutes();
+    if (mins > cls.start + (cls.late || 0)) status = 'Late';
+  }
+  if (cls.section && s.section && norm(cls.section) !== norm(s.section)) status += ' (other section)';
+
+  seen[k] = ts; pruneSeen(); store.set('seen', seen);
+  queue.push({ uid: uid(), code: raw, manual: !!manual, classCode: cls.code, ts: ts });
+  store.set('queue', queue);
+  recent.items.unshift({ name: name, status: status, time: timeText(ts), cls: cls.code });
+  store.set('recent', recent);
+
+  show(status.indexOf('Late') === 0 ? 'late' : 'ok', name, status + ' · ' + timeText(ts) + (navigator.onLine ? '' : ' · saved on phone'));
+  beep(status.indexOf('Late') === 0 ? 520 : 880);
+  renderQueue(); renderRecent();
+  scheduleSync();
+}
+
+function pruneSeen() {
+  const cutoff = localDate(Date.now() - 3 * 86400000);
+  Object.keys(seen).forEach(k => { if (k.slice(0, 10) < cutoff) delete seen[k]; });
+}
+
+/* ---------- camera ---------- */
+$('startBtn').onclick = async () => {
+  if (!$('cls').value) { show('bad', 'Pick a class first', ''); return; }
+  try {
+    qr = qr || new Html5Qrcode('reader');
+    await qr.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 240, height: 240 } }, onScan, () => {});
+    $('startBtn').style.display = 'none'; $('stopBtn').style.display = '';
+    show('dup', 'Camera on', 'Hold the QR code inside the box.');
+  } catch (e) {
+    show('bad', 'Camera did not open', 'Allow camera access for this site, or use "Take a photo instead".');
+  }
+};
+$('stopBtn').onclick = async () => {
+  if (qr) { try { await qr.stop(); } catch (e) {} }
+  $('stopBtn').style.display = 'none'; $('startBtn').style.display = '';
+};
+
+function onScan(text) {
+  const now = Date.now();
+  if (busy || (text === lastText && now - lastAt < 4000)) return;
+  lastText = text; lastAt = now; busy = true;
+  record(text, false);
+  setTimeout(() => { busy = false; }, 1200);
+}
+
+$('photoBtn').onclick = () => {
+  if (!$('cls').value) { show('bad', 'Pick a class first', ''); return; }
+  $('photo').click();
+};
+$('photo').onchange = async () => {
+  const file = $('photo').files[0]; $('photo').value = '';
+  if (!file) return;
+  show('dup', 'Reading QR…', '');
+  try {
+    const text = await readQrFromFile(file);
+    if (text) record(text, false);
+    else { show('bad', 'No QR found', 'Hold the card flat and fill most of the photo with it.'); beep(220); }
+  } catch (e) { show('bad', 'Could not read the photo', String(e && e.message || e)); }
+};
+
+function readQrFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image could not be opened')); };
+    img.onload = () => {
+      try {
+        for (const max of [1280, 2000, 800]) {
+          const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+          const w = Math.round(img.naturalWidth * s), h = Math.round(img.naturalHeight * s);
+          const c = document.createElement('canvas'); c.width = w; c.height = h;
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(img, 0, 0, w, h);
+          const f = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'attemptBoth' });
+          if (f && f.data) { resolve(f.data); return; }
+        }
+        resolve(null);
+      } finally { URL.revokeObjectURL(url); }
+    };
+    img.src = url;
+  });
+}
+
+$('manualBtn').onclick = () => { const v = $('manual').value.trim(); if (v) { record(v, true); $('manual').value = ''; } };
+$('manual').addEventListener('keydown', e => { if (e.key === 'Enter') $('manualBtn').click(); });
+
+/* ---------- talking to the Google Sheet ---------- */
+async function callSheet(payload) {
+  if (!cfg.url || !cfg.key) throw new Error('Open Setup and enter the link and sync key.');
+  const res = await fetch(cfg.url, { method: 'POST', body: JSON.stringify(Object.assign({ key: cfg.key }, payload)) });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || 'The sheet refused the request.');
+  return data;
+}
+
+let syncTimer;
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  if (navigator.onLine && queue.length) syncTimer = setTimeout(() => syncNow(true), 3000);
+}
+
+async function syncNow(quiet) {
+  if (syncing || !queue.length) return;
+  if (!navigator.onLine) { if (!quiet) show('dup', 'You are offline', 'Scans are safe on this phone. Sync when you have signal.'); return; }
+  syncing = true; renderQueue();
+  $('queueText').textContent = 'Syncing…';
+  try {
+    const batch = queue.slice(0, 150);
+    const data = await callSheet({ action: 'sync', scans: batch, device: cfg.device || 'offline app' });
+    const done = {}; let saved = 0, dup = 0, bad = 0;
+    data.results.forEach(r => { done[r.uid] = true; if (r.kind === 'saved') saved++; else if (r.kind === 'duplicate') dup++; else bad++; });
+    queue = queue.filter(q => !done[q.uid]); store.set('queue', queue);
+    if (!quiet || bad) {
+      show(bad ? 'bad' : 'ok', 'Synced ' + data.results.length + ' scan' + (data.results.length > 1 ? 's' : ''),
+        saved + ' saved' + (dup ? ', ' + dup + ' already in the sheet' : '') + (bad ? ', ' + bad + ' not matched (check the Classes and Students tabs)' : ''));
+    }
+    syncing = false;
+    if (queue.length) return syncNow(quiet);
+  } catch (e) {
+    if (!quiet) show('bad', 'Sync did not finish', String(e.message || e) + ' Your scans are still safe on this phone.');
+  } finally { syncing = false; renderQueue(); }
+}
+$('syncBtn').onclick = () => syncNow(false);
+
+/* ---------- setup ---------- */
+$('url').value = cfg.url; $('key').value = cfg.key; $('device').value = cfg.device;
+$('saveBtn').onclick = async () => {
+  cfg = { url: $('url').value.trim(), key: $('key').value.trim(), device: $('device').value.trim() };
+  store.set('cfg', cfg);
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(cfg.url)) { show('bad', 'Check the link', 'It should start with https://script.google.com/ and end with /exec.'); return; }
+  if (!navigator.onLine) { show('bad', 'You are offline', 'Connect to the internet to download the student list.'); return; }
+  $('saveBtn').disabled = true; show('dup', 'Downloading student list…', '');
+  try {
+    const data = await callSheet({ action: 'roster' });
+    roster = { students: data.students, classes: data.classes, updated: data.updated };
+    store.set('roster', roster);
+    renderClasses(); renderRosterInfo();
+    show('ok', 'Student list saved on this phone', roster.students.length + ' students, ' + roster.classes.length + ' classes. You can now scan offline.');
+    $('setup').open = false;
+  } catch (e) {
+    show('bad', 'Download failed', String(e.message || e));
+  } finally { $('saveBtn').disabled = false; }
+};
+
+/* ---------- start ---------- */
+$('today').textContent = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+window.addEventListener('online', () => { renderNet(); scheduleSync(); });
+window.addEventListener('offline', renderNet);
+renderNet(); renderClasses(); renderQueue(); renderRecent(); renderRosterInfo();
+scheduleSync();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+</script>
+</body>
+</html>
